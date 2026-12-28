@@ -453,6 +453,17 @@ public sealed class OutputTests
     }
 
     [Fact]
+    public void Groups_by_status_with_online_before_offline()
+    {
+        var roster = new Roster();
+        foreach (var name in new[] { "Aria Moon", "Bea Moon", "Cid Vale" })
+            roster.Add(name).Reset(LookupStatus.Offline);
+        roster.Add("Dan Vale").Apply(new("Dan Vale", "Omega", "Omega", "", "WHM", "", InDuty: true), DateTime.UtcNow);
+        roster.Add("Eve Vale");
+        Assert.Equal(["Online", "Offline", "(not looked up yet)"], Grouping.Build(roster.Players, GroupBy.Status).Select(g => g.Name));
+    }
+
+    [Fact]
     public void Groups_by_free_company_and_zone()
     {
         Assert.Equal(["«MOON» Omega:2", "Vale Family:1", "(no free company):1"],

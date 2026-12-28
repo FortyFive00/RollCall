@@ -44,5 +44,5 @@ public sealed unsafe class ContactLists(GameNames names) : IContactLists
         return people;
     }
 
-    private static bool IsComplete(InfoProxyCommonList* list) => list != null && *((byte*)list + CompleteOffset) != 0;
+    public static bool IsComplete(InfoProxyCommonList* list) => list != null && *((byte*)list + CompleteOffset) != 0;
 }

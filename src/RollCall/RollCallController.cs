@@ -8,12 +8,13 @@ namespace RollCall;
 public sealed class RollCallController : IDisposable
 {
     private const int MaxMemberPages = 12;
-    private static readonly TimeSpan DutyInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ReadInterval = TimeSpan.FromSeconds(1);
 
     private readonly ILoadedLists lists;
     private readonly IDutyReader dutyReader;
     private readonly DutyCollector duty;
-    private DateTime nextDutyRead;
+    private DateTime nextRead;
+    private bool friendsCopied;
     private readonly Func<string, CancellationToken, Task<string>> fetch;
     private readonly Action<Action> onGameThread;
     private readonly Action save;
@@ -46,6 +47,12 @@ public sealed class RollCallController : IDisposable
 
     public PluginConfig Config { get; }
 
+    /// <summary>Whether the game's friend window can be copied now.</summary>
+    public bool IsFriendWindowOpen { get; private set; }
+
+    /// <summary>Set while the friends section is on screen: only then is the friend window copied.</summary>
+    public bool WatchFriends { get; set; }
+
     /// <summary>The duty the player is in, or null.</summary>
     public DutySnapshot? Duty => duty.Current;
 
@@ -63,9 +70,10 @@ public sealed class RollCallController : IDisposable
     public void Tick(DateTime now)
     {
         Queue.Tick(now);
-        if (now < nextDutyRead)
+        if (now < nextRead)
             return;
-        nextDutyRead = now + DutyInterval;
+        nextRead = now + ReadInterval;
+        FollowFriendWindow();
         var before = Roster.Players.Count;
         var added = duty.Update(dutyReader.Read(), Config.CollectDuty, now);
         if (added.Count == 0)
@@ -129,27 +137,67 @@ public sealed class RollCallController : IDisposable
         return names.Count > 0;
     }
 
-    /// <summary>Adds members of a list the game has already loaded, because its window was opened.</summary>
+    /// <summary>
+    /// Copies a list the game has already loaded, because its window was opened. The list says who is online, so nobody is searched.
+    /// </summary>
     public void AddLoaded(LoadedList list, string openFirst) => onGameThread(() =>
     {
-        var members = lists.ReadLoaded(list);
-        var before = Roster.Players.Count;
-        var added = new List<Player>();
-        foreach (var member in members)
+        if (Copy(lists.ReadLoaded(list), true) == 0)
+            Notice = $"Nothing to add yet. First open {openFirst} in the game.";
+    });
+
+    /// <summary>Copies the friend window again, rows removed since included.</summary>
+    public void AddFriends() => onGameThread(() => friendsCopied = false);
+
+    /// <summary>While the game's friend window is open, its people are copied once and their status is kept current.</summary>
+    private void FollowFriendWindow()
+    {
+        IsFriendWindowOpen = lists.IsFriendWindowReady;
+        if (!IsFriendWindowOpen)
         {
-            var player = Roster.Add(member.Name, member.HomeWorld);
-            added.Add(player);
-            // Offline members stay in the list to be looked up.
-            if (member.Online)
-                player.Apply(member, DateTime.UtcNow);
+            friendsCopied = false;
+            return;
         }
 
-        Notice = members.Count == 0 ? $"Nothing to add yet. First open {openFirst} in the game." : Added(before);
-        FindCompanies(added);
-        // The game's copy can be old. Asking for these two lists again settles everyone without a search.
-        if (list is LoadedList.Friends or LoadedList.FreeCompany)
-            Queue.Enqueue(added);
-    });
+        if (!WatchFriends)
+            return;
+        // Set again with every drawn frame of the friends section.
+        WatchFriends = false;
+        var friends = lists.ReadLoaded(LoadedList.Friends);
+        Copy(friends, !friendsCopied);
+        if (!friendsCopied && friends.Count > 0)
+        {
+            friendsCopied = true;
+            Config.GroupBy = GroupBy.Status;
+        }
+    }
+
+    /// <summary>Returns how many people the list holds. Without <paramref name="add"/>, only rows already there are updated.</summary>
+    private int Copy(List<PlayerInfo> members, bool add)
+    {
+        var before = Roster.Players.Count;
+        var now = DateTime.UtcNow;
+        var copied = new List<Player>();
+        foreach (var member in members)
+        {
+            var player = add ? Roster.Add(member.Name, member.HomeWorld) : Roster.Players.FirstOrDefault(p => p.Matches(member.Name, member.HomeWorld));
+            if (player == null)
+                continue;
+            copied.Add(player);
+            if (member.Online)
+                player.Apply(member, now);
+            else
+                player.Reset(LookupStatus.Offline, now);
+        }
+
+        if (add)
+        {
+            Notice = Added(before);
+            FindCompanies(copied);
+        }
+
+        return members.Count;
+    }
 
     public void AddFreeCompany(string link)
     {

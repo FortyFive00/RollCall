@@ -29,10 +29,10 @@ Render("empty", 1080, 700, Source.FreeCompany, GroupBy.None, Scenario.Empty);
 Render("everyone-running", 1080, 700, Source.FreeCompany, GroupBy.None, Scenario.Running);
 Render("single", 1080, 700, Source.Names, GroupBy.None, Scenario.Single);
 Render("duty", 1080, 700, Source.Duty, GroupBy.None, Scenario.Duty);
-Render("duty-outside", 980, 600, Source.Duty, GroupBy.None, Scenario.Empty);
-Render("friends", 980, 600, Source.Linkshell, GroupBy.None, Scenario.Done);
+Render("duty-outside", 980, 640, Source.Duty, GroupBy.None, Scenario.Empty);
+Render("friends", 980, 640, Source.Friends, GroupBy.Status, Scenario.Done);
 Render("by-house", 1080, 700, Source.Names, GroupBy.FcHouse, Scenario.Done);
-Render("by-zone-small", 980, 600, Source.Names, GroupBy.Zone, Scenario.Done);
+Render("by-zone-small", 980, 640, Source.Names, GroupBy.Zone, Scenario.Done);
 
 var small = MainView.MinimizedSize;
 Render("minimized-running", (int)small.X, (int)small.Y, Source.Names, GroupBy.None, Scenario.Running, true);
@@ -120,6 +120,7 @@ internal enum Scenario
 
 internal sealed class FakeSearch : IPlayerSearch, ILoadedLists, IDutyReader, IContactLists
 {
+    public bool IsFriendWindowReady => false;
     public bool ContactsArrived => true;
     public void RequestContacts() { }
     public List<PlayerInfo> ReadContacts() => [];

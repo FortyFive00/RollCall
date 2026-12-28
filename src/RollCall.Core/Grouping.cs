@@ -8,15 +8,19 @@ public enum GroupBy
     CurrentWorld,
     Job,
     FcHouse,
+    Status,
 }
 
 public sealed record PlayerGroup(string Name, List<Player> Players);
 
 public static class Grouping
 {
+    private const string Offline = "Offline";
+
     public static List<PlayerGroup> Build(IEnumerable<Player> players, GroupBy by) =>
         players.GroupBy(p => Key(p, by))
             .OrderBy(g => g.Key.StartsWith('('))
+            .ThenBy(g => by == GroupBy.Status && g.Key == Offline)
             .ThenByDescending(g => g.Count())
             .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .Select(g => new PlayerGroup(g.Key, g.ToList()))
@@ -37,6 +41,7 @@ public static class Grouping
             GroupBy.Zone => p.Zone,
             GroupBy.CurrentWorld => p.CurrentWorld,
             GroupBy.Job => p.Job,
+            GroupBy.Status => p.Status switch { LookupStatus.Found => "Online", LookupStatus.Offline => Offline, _ => "" },
             _ => "All players",
         };
         if (value.Length > 0)
@@ -55,6 +60,7 @@ public static class Grouping
             LookupStatus.Found => by == GroupBy.FreeCompany ? "(no free company)" : "(unknown)",
             LookupStatus.Pending => "(not looked up yet)",
             LookupStatus.Offline => "(offline)",
+            LookupStatus.Failed => "(search failed)",
             _ => "(not found)",
         };
     }

@@ -8,6 +8,7 @@ namespace RollCall.UI;
 public enum Source
 {
     FreeCompany,
+    Friends,
     Linkshell,
     Duty,
     Names,
@@ -23,7 +24,8 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
     private static readonly (GroupBy Value, string Label)[] Groups =
     [
         (GroupBy.None, "Everyone"),
-        (GroupBy.FreeCompany, "Free company"),
+        (GroupBy.Status, "Status"),
+        (GroupBy.FreeCompany, "FC"),
         (GroupBy.FcHouse, "FC house"),
         (GroupBy.Zone, "Zone"),
         (GroupBy.CurrentWorld, "World"),
@@ -130,7 +132,8 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         using (new StyleScope().Var(ImGuiStyleVar.ItemSpacing, Theme.S(8, 2)))
         {
             Nav(Source.FreeCompany, FontAwesomeIcon.Flag, "Free company");
-            Nav(Source.Linkshell, FontAwesomeIcon.UserFriends, "Friends, linkshells");
+            Nav(Source.Friends, FontAwesomeIcon.UserFriends, "Friends");
+            Nav(Source.Linkshell, FontAwesomeIcon.Link, "Linkshell");
             Nav(Source.Duty, FontAwesomeIcon.Dungeon, "Duty");
             Nav(Source.Names, FontAwesomeIcon.List, "List of names");
             Nav(Source.Search, FontAwesomeIcon.Search, "Player search");
@@ -186,10 +189,17 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
                     app.AddLoaded(LoadedList.FreeCompany, "your free company's member list");
                 break;
 
+            case Source.Friends:
+                app.WatchFriends = true;
+                Kit.Wrapped(
+                    app.IsFriendWindowOpen ? "Copied from the game's friend list. It stays up to date while that window is open." : "Open the friend list in the game. It is copied here by itself.",
+                    Theme.Muted);
+                if (kit.Button("addFriends", FontAwesomeIcon.SyncAlt, "Copy again", width, enabled: app.IsFriendWindowOpen))
+                    app.AddFriends();
+                break;
+
             case Source.Linkshell:
-                if (kit.Button("addFriends", FontAwesomeIcon.UserFriends, "Add my friends", width))
-                    app.AddLoaded(LoadedList.Friends, "your friend list");
-                Kit.Wrapped("For a linkshell, open its member list in the game first.", Theme.Muted);
+                Kit.Wrapped("Open the linkshell's member list in the game first.", Theme.Muted);
                 if (kit.Button("addLs", FontAwesomeIcon.Plus, "Add linkshell", width))
                     app.AddLoaded(LoadedList.Linkshell, "a linkshell's member list");
                 if (kit.Button("addCwls", FontAwesomeIcon.Globe, "Add cross-world", width))

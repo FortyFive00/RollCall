@@ -1,6 +1,7 @@
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Lumina.Excel.Sheets;
 using RollCall.Core;
@@ -155,6 +156,15 @@ public sealed unsafe class GameSearch(IClientState clientState, IPlayerState pla
         saved = null;
     }
 
+    public bool IsFriendWindowReady
+    {
+        get
+        {
+            var agent = AgentFriendlist.Instance();
+            return clientState.IsLoggedIn && agent != null && agent->IsAgentActive() && ContactLists.IsComplete((InfoProxyCommonList*)InfoProxyFriendList.Instance());
+        }
+    }
+
     /// <summary>Members of a list the game has already loaded, because its window was opened.</summary>
     public List<PlayerInfo> ReadLoaded(LoadedList list)
     {
@@ -215,6 +225,9 @@ public sealed unsafe class GameSearch(IClientState clientState, IPlayerState pla
 /// <summary>Lists the game keeps in memory.</summary>
 public interface ILoadedLists
 {
+    /// <summary>True while the game's friend window is open and its list is complete.</summary>
+    bool IsFriendWindowReady { get; }
+
     List<PlayerInfo> ReadLoaded(LoadedList list);
 }
 

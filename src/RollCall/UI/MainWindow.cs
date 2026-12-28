@@ -13,7 +13,7 @@ public sealed class MainWindow : Window
     private readonly IUiAssets assets;
     private readonly MainView view;
     private readonly FileDialogManager dialogs = new();
-    private readonly WindowSizeConstraints fullLimits = new() { MinimumSize = new Vector2(980, 600), MaximumSize = new Vector2(float.MaxValue) };
+    private readonly WindowSizeConstraints fullLimits = new() { MinimumSize = new Vector2(980, 640), MaximumSize = new Vector2(float.MaxValue) };
     private readonly WindowSizeConstraints smallLimits = new() { MinimumSize = MainView.MinimizedSize, MaximumSize = MainView.MinimizedSize };
     private StyleScope? style;
     private Vector2 fullSize = new(1080, 700);
