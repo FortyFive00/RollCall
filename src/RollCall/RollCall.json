@@ -2,7 +2,7 @@
   "Author": "RollCall",
   "Name": "RollCall",
   "Punchline": "Look up a whole list of players at once.",
-  "Description": "Give it a free company, a linkshell or a list of names. It looks up each player, groups them by free company or by where they are now, and exports a spreadsheet.",
+  "Description": "Give it a free company, your friends, a linkshell, the people in your duty or a list of names. It shows who is online and where, groups them by free company, house or zone, and exports a spreadsheet.",
   "ApplicableVersion": "any",
   "Tags": ["player search", "free company", "linkshell", "spreadsheet"],
   "CategoryTags": ["social", "utility"],
