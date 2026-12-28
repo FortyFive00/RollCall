@@ -54,6 +54,7 @@ public static class Grouping
         {
             LookupStatus.Found => by == GroupBy.FreeCompany ? "(no free company)" : "(unknown)",
             LookupStatus.Pending => "(not looked up yet)",
+            LookupStatus.Offline => "(offline)",
             _ => "(not found)",
         };
     }

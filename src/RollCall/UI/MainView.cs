@@ -9,6 +9,7 @@ public enum Source
 {
     FreeCompany,
     Linkshell,
+    Duty,
     Names,
     Search,
 }
@@ -129,7 +130,8 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         using (new StyleScope().Var(ImGuiStyleVar.ItemSpacing, Theme.S(8, 2)))
         {
             Nav(Source.FreeCompany, FontAwesomeIcon.Flag, "Free company");
-            Nav(Source.Linkshell, FontAwesomeIcon.Link, "Linkshell");
+            Nav(Source.Linkshell, FontAwesomeIcon.UserFriends, "Friends, linkshells");
+            Nav(Source.Duty, FontAwesomeIcon.Dungeon, "Duty");
             Nav(Source.Names, FontAwesomeIcon.List, "List of names");
             Nav(Source.Search, FontAwesomeIcon.Search, "Player search");
         }
@@ -185,11 +187,36 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
                 break;
 
             case Source.Linkshell:
-                Kit.Wrapped("Open the linkshell's member list in the game first.", Theme.Muted);
+                if (kit.Button("addFriends", FontAwesomeIcon.UserFriends, "Add my friends", width))
+                    app.AddLoaded(LoadedList.Friends, "your friend list");
+                Kit.Wrapped("For a linkshell, open its member list in the game first.", Theme.Muted);
                 if (kit.Button("addLs", FontAwesomeIcon.Plus, "Add linkshell", width))
                     app.AddLoaded(LoadedList.Linkshell, "a linkshell's member list");
                 if (kit.Button("addCwls", FontAwesomeIcon.Globe, "Add cross-world", width))
                     app.AddLoaded(LoadedList.CrossWorldLinkshell, "a cross-world linkshell's member list");
+                break;
+
+            case Source.Duty:
+                if (app.Duty is { } duty)
+                {
+                    Kit.Wrapped(duty.Name, Theme.Text);
+                    Kit.Text(duty.Players.Count == 1 ? "1 player here" : $"{duty.Players.Count} players here", Theme.Muted);
+                }
+                else
+                {
+                    Kit.Wrapped("You are not in a duty. PvP is left out.", Theme.Muted);
+                }
+
+                if (kit.Button("addDuty", FontAwesomeIcon.Plus, "Add everyone here", width, enabled: app.Duty != null))
+                    app.AddDuty();
+                var collect = app.Config.CollectDuty;
+                if (Kit.Switch("collectDuty", "Add automatically", ref collect))
+                {
+                    app.Config.CollectDuty = collect;
+                    app.SaveConfig();
+                }
+
+                Kit.Tooltip("Adds your party, your alliance and everyone else in view as soon as you enter a duty.");
                 break;
 
             case Source.Names:
@@ -200,7 +227,7 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
                 break;
 
             default:
-                Kit.Wrapped("Adds everyone whose name matches.", Theme.Muted);
+                Kit.Wrapped("Type a first name, or a full name.", Theme.Muted);
                 ImGui.SetNextItemWidth(width);
                 ImGui.InputTextWithHint("##search", "Name", ref searchText, 31);
                 if (kit.Button("search", FontAwesomeIcon.Search, "Search", width, enabled: searchText.Trim().Length > 0 && !app.Queue.IsRunning))
@@ -279,7 +306,7 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
             Kit.Bar(draw, status, new Vector2(width, Theme.S(4)), (float)done / queue.Total, Theme.Violet);
             var left = TimeSpan.FromSeconds(Math.Max(1, queue.Remaining * Math.Max(1, queue.CurrentDelay.TotalSeconds)));
             var time = left.TotalSeconds < 60 ? $"about {(int)left.TotalSeconds} s left" : $"about {Math.Ceiling(left.TotalMinutes)} min left";
-            var text = $"{done} of {queue.Total}, {time}" + (queue.IsSlowed ? " (slowed down: the game is busy)" : "");
+            var text = (queue.IsReadingContacts ? "Reading your friends and free company" : queue.IsChecking ? "Checking the search on your own character first" : $"{done} of {queue.Total}, {time}") + (queue.IsSlowed ? " (slowed down: the game is busy)" : "");
             draw.AddText(status + new Vector2(0, Theme.S(9)), Theme.U32(Theme.Muted), text);
         }
         else
@@ -370,12 +397,27 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
                 if (app.Config.GroupBy != GroupBy.None)
                     ImGui.Dummy(new Vector2(1, Theme.S(8)));
             }
+
+            if (app.Roster.Players is [var only])
+                DrawRestOfCompany(only);
         }
 
         ImGui.EndChild();
         if (removed != null)
             app.Remove(removed);
         removed = null;
+    }
+
+    /// <summary>With a single player in the list, the next step is offered in full rather than as a small icon.</summary>
+    private void DrawRestOfCompany(Player player)
+    {
+        if (player.HomeWorld.Length == 0 || (player.CompanyLookup == CompanyLookup.Done && player.Company == null))
+            return;
+        ImGui.Dummy(new Vector2(1, Theme.S(12)));
+        ImGui.SetCursorPosX(Theme.S(12));
+        var label = app.IsDownloading ? "Loading..." : player.Company is { } company ? $"Look up everyone in {company.Name}" : "Look up the rest of their FC";
+        if (kit.Button("restOfFc", FontAwesomeIcon.Users, label, enabled: !app.IsDownloading))
+            app.AddCompanyOf(player);
     }
 
     private static float[] ColumnStarts(float width)
@@ -448,12 +490,14 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         var min = ImGui.GetCursorScreenPos();
         var id = $"{player.Name}@{player.HomeWorld}";
         ImGui.InvisibleButton(id, size);
+        ImGui.SetItemAllowOverlap();
         DrawRowMenu(id, player);
         if (!ImGui.IsItemVisible())
             return;
 
         var draw = ImGui.GetWindowDrawList();
         var searching = app.Queue.Current == player;
+        var hasButton = player.Company != null;
         if (searching)
             draw.AddRectFilled(min, min + size, Theme.U32(Theme.Alpha(Theme.Violet, 0.1f)), Theme.S(9));
         else if (ImGui.IsItemHovered())
@@ -478,8 +522,10 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         var company = player.Company;
         var tag = player.FcTag.Length > 0 ? player.FcTag : company?.Tag ?? "";
         var tagText = tag.Length > 0 ? $"«{tag}»" : "";
+        var button = Theme.S(28);
+        var nameRoom = x[2] - x[1] - (hasButton ? button : 0);
         if (company != null)
-            Cell(draw, min.X + x[1], min.Y, x[2] - x[1], company.Name, tagText, Theme.Text);
+            Cell(draw, min.X + x[1], min.Y, nameRoom, company.Name, tagText, Theme.Text);
         else
             Cell(draw, min.X + x[1], min.Y, x[2] - x[1], tagText.Length > 0 ? tagText : player.CompanyLookup == CompanyLookup.Done ? "None" : "", "", tagText.Length > 0 ? Theme.Text : Theme.Faint);
 
@@ -488,15 +534,30 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         else if (company != null)
             Cell(draw, min.X + x[2], min.Y, x[3] - x[2], "No house", "", Theme.Faint);
 
-        Cell(draw, min.X + x[3], min.Y, x[4] - x[3], player.Zone, player.CurrentWorld, Theme.Text);
+        // The game can leave the zone out, for example on another world.
+        var (place, world) = player.Zone.Length > 0 ? (player.Zone, player.CurrentWorld) : (player.CurrentWorld, "");
+        Cell(draw, min.X + x[3], min.Y, x[4] - x[3], place, world, Theme.Text);
 
         var middle = min.Y + (size.Y / 2);
         var color = searching ? Theme.Violet : Theme.Of(player.Status);
-        var status = searching ? "Searching" : player.Status == LookupStatus.Failed ? "Failed" : player.Status == LookupStatus.Pending ? "Waiting" : Export.StatusText(player.Status);
+        var status = searching ? "Searching" : player.Status == LookupStatus.Failed ? "Failed" : player.Status == LookupStatus.Pending ? "Waiting" : Export.StatusText(player);
         draw.AddCircleFilled(new Vector2(min.X + x[4] + Theme.S(4), middle), Theme.S(4), Theme.U32(color));
         draw.AddText(new Vector2(min.X + x[4] + Theme.S(15), middle - (ImGui.GetTextLineHeight() / 2)), Theme.U32(player.Status == LookupStatus.Found || searching ? color : Theme.Muted), status);
-        if (player.Status == LookupStatus.NotFound && ImGui.GetMousePos().X > min.X + x[4])
-            Kit.Tooltip("Offline, hidden from search, or somewhere the search does not reach.");
+        if (ImGui.GetMousePos().X > min.X + x[4])
+        {
+            if (player.Status == LookupStatus.NotFound)
+                Kit.Tooltip("Offline, or somewhere the game's search does not reach. Friends and members of your FC are found on other worlds too.");
+            else if (player.Status == LookupStatus.Offline)
+                Kit.Tooltip("Your friend list or FC list shows them offline.");
+        }
+
+        if (!hasButton)
+            return;
+        var next = ImGui.GetCursorScreenPos();
+        ImGui.SetCursorScreenPos(new Vector2(min.X + x[2] - button - Theme.S(8), min.Y + ((size.Y - button) / 2)));
+        if (kit.IconButton($"fc{id}", FontAwesomeIcon.UserPlus, "Look up everyone in this free company", !app.IsDownloading, 28))
+            app.AddCompanyOf(player);
+        ImGui.SetCursorScreenPos(next);
     }
 
     private void DrawRowMenu(string id, Player player)
@@ -506,6 +567,8 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
             return;
         if (ImGui.MenuItem("Look up again"))
             app.LookUp(p => p == player);
+        if (ImGui.MenuItem("Look up their whole FC"))
+            app.AddCompanyOf(player);
         if (ImGui.MenuItem("Copy name"))
             ImGui.SetClipboardText(player.Name);
         if (!app.Queue.IsRunning && ImGui.MenuItem("Remove"))
@@ -546,7 +609,7 @@ public sealed class MainView(Kit kit, RollCallController app, Action close, Acti
         0 => p.Name,
         1 => Grouping.FreeCompany(p),
         2 => p.Company?.House is { } h ? $"{h.District} {h.Ward:00} {h.Plot:00}" : "",
-        3 => p.Zone.Length > 0 ? $"{p.Zone} {p.CurrentWorld}" : "",
-        _ => Export.StatusText(p.Status) is var s && p.Status == LookupStatus.Found ? $"0{s}" : $"1{s}",
+        3 => $"{p.Zone} {p.CurrentWorld}".Trim(),
+        _ => Export.StatusText(p) is var s && p.Status == LookupStatus.Found ? $"0{s}" : $"1{s}",
     };
 }

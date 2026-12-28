@@ -8,8 +8,12 @@ namespace RollCall;
 public sealed class RollCallController : IDisposable
 {
     private const int MaxMemberPages = 12;
+    private static readonly TimeSpan DutyInterval = TimeSpan.FromSeconds(1);
 
     private readonly ILoadedLists lists;
+    private readonly IDutyReader dutyReader;
+    private readonly DutyCollector duty;
+    private DateTime nextDutyRead;
     private readonly Func<string, CancellationToken, Task<string>> fetch;
     private readonly Action<Action> onGameThread;
     private readonly Action save;
@@ -19,6 +23,8 @@ public sealed class RollCallController : IDisposable
     public RollCallController(
         IPlayerSearch search,
         ILoadedLists lists,
+        IContactLists contacts,
+        IDutyReader dutyReader,
         Func<string, CancellationToken, Task<string>> fetch,
         PluginConfig config,
         Action save,
@@ -26,17 +32,23 @@ public sealed class RollCallController : IDisposable
         Action<Exception, string> logError)
     {
         this.lists = lists;
+        this.dutyReader = dutyReader;
+        duty = new DutyCollector(Roster);
         this.fetch = fetch;
         this.save = save;
         this.onGameThread = onGameThread;
         this.logError = logError;
         Config = config;
-        Queue = new LookupQueue(Roster, search) { Delay = config.Delay };
+        Queue = new LookupQueue(Roster, search, new ContactBook(contacts)) { Delay = config.Delay };
         Companies = new CompanyFinder(fetch, onGameThread);
         Queue.Found += player => FindCompanies([player]);
     }
 
     public PluginConfig Config { get; }
+
+    /// <summary>The duty the player is in, or null.</summary>
+    public DutySnapshot? Duty => duty.Current;
+
     public Roster Roster { get; } = new();
     public LookupQueue Queue { get; }
     public CompanyFinder Companies { get; }
@@ -46,6 +58,29 @@ public sealed class RollCallController : IDisposable
     public string Message => Queue.Message.Length > 0 ? Queue.Message : Companies.Message.Length > 0 ? Companies.Message : Notice;
 
     public static bool NeedsLookup(Player p) => p.Status is LookupStatus.Pending or LookupStatus.Failed;
+
+    /// <summary>Runs every frame on the game thread.</summary>
+    public void Tick(DateTime now)
+    {
+        Queue.Tick(now);
+        if (now < nextDutyRead)
+            return;
+        nextDutyRead = now + DutyInterval;
+        var before = Roster.Players.Count;
+        var added = duty.Update(dutyReader.Read(), Config.CollectDuty, now);
+        if (added.Count == 0)
+            return;
+        Notice = Added(before);
+        FindCompanies(added);
+    }
+
+    public void AddDuty() => onGameThread(() =>
+    {
+        var before = Roster.Players.Count;
+        var added = duty.AddAll(DateTime.UtcNow);
+        Notice = added.Count == 0 ? "You are not in a duty." : Added(before);
+        FindCompanies(added);
+    });
 
     public void SaveConfig()
     {
@@ -104,13 +139,16 @@ public sealed class RollCallController : IDisposable
         {
             var player = Roster.Add(member.Name, member.HomeWorld);
             added.Add(player);
-            // Offline members come without a zone; they stay in the list to be looked up.
-            if (member.Zone.Length > 0)
+            // Offline members stay in the list to be looked up.
+            if (member.Online)
                 player.Apply(member, DateTime.UtcNow);
         }
 
         Notice = members.Count == 0 ? $"Nothing to add yet. First open {openFirst} in the game." : Added(before);
         FindCompanies(added);
+        // The game's copy can be old. Asking for these two lists again settles everyone without a search.
+        if (list is LoadedList.Friends or LoadedList.FreeCompany)
+            Queue.Enqueue(added);
     });
 
     public void AddFreeCompany(string link)
@@ -124,7 +162,27 @@ public sealed class RollCallController : IDisposable
 
         IsDownloading = true;
         Notice = "";
-        _ = LoadCompanyAsync(id, closing.Token);
+        _ = LoadCompanyAsync(_ => Task.FromResult<string?>(id), false, closing.Token);
+    }
+
+    /// <summary>Adds everyone else in this player's free company and looks them up.</summary>
+    public void AddCompanyOf(Player player)
+    {
+        if (IsDownloading)
+            return;
+        if (player.Company == null && player.HomeWorld.Length == 0)
+        {
+            Notice = "Look this player up first, or add their world.";
+            return;
+        }
+
+        IsDownloading = true;
+        Notice = "Loading the free company...";
+        var (name, world, known) = (player.Name, player.HomeWorld, player.Company?.Id);
+        _ = LoadCompanyAsync(
+            async cancel => known ?? (await Companies.FindAsync(name, world, cancel).ConfigureAwait(false)).Company?.Id,
+            true,
+            closing.Token);
     }
 
     public string CopyText()
@@ -171,7 +229,7 @@ public sealed class RollCallController : IDisposable
         };
     }
 
-    private void Add(List<ListedName> names, FreeCompany? company)
+    private List<Player> Add(List<ListedName> names, FreeCompany? company)
     {
         var before = Roster.Players.Count;
         var players = names.Select(n => Roster.Add(n.Name, n.World)).ToList();
@@ -180,12 +238,24 @@ public sealed class RollCallController : IDisposable
         else
             FindCompanies(players);
         Notice = names.Count == 0 ? "No character names found." : Added(before);
+        return players;
     }
 
-    private async Task LoadCompanyAsync(string id, CancellationToken cancel)
+    private async Task LoadCompanyAsync(Func<CancellationToken, Task<string?>> findId, bool lookUp, CancellationToken cancel)
     {
         try
         {
+            var id = await findId(cancel).ConfigureAwait(false);
+            if (id == null)
+            {
+                onGameThread(() =>
+                {
+                    IsDownloading = false;
+                    Notice = "The Lodestone lists no free company for this player.";
+                });
+                return;
+            }
+
             var company = await Companies.GetCompanyAsync(id, cancel).ConfigureAwait(false);
             var members = new List<ListedName>();
             var pages = 1;
@@ -199,7 +269,9 @@ public sealed class RollCallController : IDisposable
             onGameThread(() =>
             {
                 IsDownloading = false;
-                Add(members, company);
+                var added = Add(members, company);
+                if (lookUp)
+                    Queue.Enqueue(added.Where(NeedsLookup).ToList());
             });
         }
         catch (Exception) when (cancel.IsCancellationRequested)

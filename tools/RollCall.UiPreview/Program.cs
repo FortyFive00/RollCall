@@ -27,6 +27,10 @@ var assets = new PreviewAssets(io, game, textures);
 
 Render("empty", 1080, 700, Source.FreeCompany, GroupBy.None, Scenario.Empty);
 Render("everyone-running", 1080, 700, Source.FreeCompany, GroupBy.None, Scenario.Running);
+Render("single", 1080, 700, Source.Names, GroupBy.None, Scenario.Single);
+Render("duty", 1080, 700, Source.Duty, GroupBy.None, Scenario.Duty);
+Render("duty-outside", 980, 600, Source.Duty, GroupBy.None, Scenario.Empty);
+Render("friends", 980, 600, Source.Linkshell, GroupBy.None, Scenario.Done);
 Render("by-house", 1080, 700, Source.Names, GroupBy.FcHouse, Scenario.Done);
 Render("by-zone-small", 980, 600, Source.Names, GroupBy.Zone, Scenario.Done);
 
@@ -37,8 +41,10 @@ Render("minimized", (int)small.X, (int)small.Y, Source.Names, GroupBy.None, Scen
 void Render(string name, int width, int height, Source source, GroupBy by, Scenario scenario, bool minimized = false)
 {
     var search = new FakeSearch();
-    var app = new RollCallController(search, search, (_, _) => Task.FromResult(""), new PluginConfig { GroupBy = by, FindHouses = false }, () => { }, a => a(), (_, _) => { });
-    if (scenario != Scenario.Empty)
+    var app = new RollCallController(search, search, search, search, (_, _) => Task.FromResult(""), new PluginConfig { GroupBy = by, FindHouses = false, CollectDuty = scenario == Scenario.Duty }, () => { }, a => a(), (_, _) => { });
+    if (name == "duty")
+        app.Tick(DateTime.UtcNow);
+    else if (scenario != Scenario.Empty)
         Fill(app, scenario);
     var view = new MainView(new Kit(assets), app, () => { }, () => { }) { Source = source, Minimized = minimized };
     ImDrawDataPtr data = default;
@@ -79,12 +85,15 @@ static void Fill(RollCallController app, Scenario scenario)
         ("Isolde Brack", mist, "Tuliyollal", "Ragnarok", "DRG", 22), ("Juniper Slate", beds, "Limsa Lominsa Lower Decks", "Ragnarok", "SGE", 40),
         ("Kestrel Dunmore", none, "", "", "", 0), ("Linnet Ashby", mist, "The Lavender Beds", "Ragnarok", "WVR", 13),
     ];
+    if (scenario == Scenario.Single)
+        people = people[..1];
     var now = DateTime.UtcNow;
     var players = people.Select(p => app.Roster.Add(p.Name, "Ragnarok")).ToList();
     if (scenario == Scenario.Running)
     {
         app.Queue.Enqueue(players);
-        app.Queue.Tick(now);
+        for (var i = 0; i < 3; i++)
+            app.Queue.Tick(now);
     }
 
     for (var i = 0; i < people.Length; i++)
@@ -94,9 +103,9 @@ static void Fill(RollCallController app, Scenario scenario)
         if (scenario == Scenario.Running && (i == 0 || i > 8))
             continue;
         if (p.Zone.Length > 0)
-            players[i].Apply(new PlayerInfo(p.Name, "Ragnarok", p.World, p.Zone, p.Job, p.Fc?.Tag ?? "", p.Id), now);
+            players[i].Apply(new PlayerInfo(p.Name, "Ragnarok", p.World, p.Zone, p.Job, p.Fc?.Tag ?? "", p.Id, InDuty: i == 3), now);
         else
-            players[i].Reset(LookupStatus.NotFound, now);
+            players[i].Reset(i == 4 ? LookupStatus.Offline : LookupStatus.NotFound, now);
     }
 }
 
@@ -105,14 +114,29 @@ internal enum Scenario
     Empty,
     Running,
     Done,
+    Single,
+    Duty,
 }
 
-internal sealed class FakeSearch : IPlayerSearch, ILoadedLists
+internal sealed class FakeSearch : IPlayerSearch, ILoadedLists, IDutyReader, IContactLists
 {
+    public bool ContactsArrived => true;
+    public void RequestContacts() { }
+    public List<PlayerInfo> ReadContacts() => [];
+    public DutySnapshot? Read() => new("The Lunar Subterrane",
+    [
+        new("Alder Finch", "Ragnarok", "Ragnarok", "The Lunar Subterrane", "WHM", "LNTRN", 24, InDuty: true),
+        new("Dorrin Vale", "Cerberus", "Cerberus", "The Lunar Subterrane", "VPR", "2ndBF", 41, InDuty: true),
+        new("Hazel Quill", "Omega", "Omega", "The Lunar Subterrane", "PLD", "", 19, InDuty: true),
+        new("Isolde Brack", "Ragnarok", "Ragnarok", "The Lunar Subterrane", "DRG", "TIDE", 22, InDuty: true),
+    ]);
+
     public bool IsReady => true;
-    public bool Start(string name) => true;
+    public string OwnName => "";
+    public int FilterSets => 1;
+    public bool Start(string name, int filterSet) => true;
     public SearchState Poll(DateTime now) => SearchState.Waiting;
-    public List<PlayerInfo> Read() => [];
+    List<PlayerInfo> IPlayerSearch.Read() => [];
     public void Release() { }
     public List<PlayerInfo> ReadLoaded(LoadedList list) => [];
 }

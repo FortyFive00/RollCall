@@ -16,7 +16,14 @@ public interface IPlayerSearch
     /// <summary>False while the game cannot search, for example on a loading screen.</summary>
     bool IsReady { get; }
 
-    bool Start(string name);
+    /// <summary>The player's own character: always online, which makes it the best way to try the search out.</summary>
+    string OwnName { get; }
+
+    /// <summary>How many sets of neutral filters there are to try, the widest first.</summary>
+    int FilterSets { get; }
+
+    /// <param name="text">A first or last name in the form <see cref="SearchText"/> gives it.</param>
+    bool Start(string text, int filterSet);
 
     SearchState Poll(DateTime now);
 
@@ -64,7 +71,7 @@ public sealed class SearchProgress
 /// Looks players up one after the other. The pause runs from one start to the next, so a slow answer costs no extra time.
 /// It doubles whenever the game turns a search down and shrinks back once searches go through again.
 /// </summary>
-public sealed class LookupQueue(Roster roster, IPlayerSearch search)
+public sealed class LookupQueue(Roster roster, IPlayerSearch search, ContactBook? contacts = null)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
     public const int MaxFailuresInARow = 3;
@@ -75,16 +82,29 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
     private Player? current;
     private string? freeSearch;
     private bool active;
+    private bool checking;
+    private int filterSet;
+    private string checkedFor = "";
+    private bool unsure;
     private DateTime startedAt;
     private DateTime nextAt;
     private int failures;
     private int slowdown = 1;
     private int streak;
     private Player? retried;
+    private Player? byFirstName;
+    private bool askContacts;
 
     public TimeSpan Delay { get; set; } = TimeSpan.FromSeconds(2);
     public TimeSpan CurrentDelay => Delay * slowdown;
     public bool IsSlowed => slowdown > 1;
+
+    /// <summary>True while the search is being tried out on the player's own character.</summary>
+    public bool IsChecking => checking;
+
+    /// <summary>True while the friend list and the free company list are being loaded.</summary>
+    public bool IsReadingContacts => contacts is { IsLoading: true };
+
     public int Total { get; private set; }
 
     /// <summary>Raised for every player whose details just arrived.</summary>
@@ -98,7 +118,14 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
     public void Enqueue(IEnumerable<Player> players)
     {
         if (!IsRunning)
+        {
             Total = 0;
+            // Unsure last time, for example inside a duty: check again.
+            if (unsure)
+                checkedFor = "";
+            unsure = false;
+        }
+
         var added = players.Where(p => p != current && !queue.Contains(p)).ToList();
         foreach (var player in added)
         {
@@ -107,6 +134,7 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
         }
 
         Total += added.Count;
+        askContacts |= added.Count > 0;
         failures = 0;
         Message = "";
     }
@@ -126,6 +154,9 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
         if (active)
             search.Release();
         active = false;
+        checking = false;
+        askContacts = false;
+        contacts?.Cancel();
         current = null;
         Message = message;
     }
@@ -134,33 +165,67 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
     {
         if (active)
             Continue(now);
+        else if (askContacts && queue.Count > 0 && contacts != null)
+            AskContacts(now);
         else if (now >= nextAt && (freeSearch != null || queue.Count > 0) && search.IsReady)
             Begin(now);
+    }
+
+    /// <summary>Settles everyone the friend and free company lists know, so that only the others need a search.</summary>
+    private void AskContacts(DateTime now)
+    {
+        if (!search.IsReady || !contacts!.Prepare(now))
+            return;
+        askContacts = false;
+        foreach (var player in queue.ToList())
+        {
+            if (contacts.Find(player) is not { } info)
+                continue;
+            queue.Remove(player);
+            if (info.Online)
+                Apply(player, info, now);
+            else
+                player.Reset(LookupStatus.Offline, now);
+        }
     }
 
     private void Begin(DateTime now)
     {
         string text;
-        if (freeSearch != null)
+        if (search.OwnName.Length > 0 && checkedFor != search.OwnName)
         {
-            text = freeSearch;
+            if (!checking)
+                filterSet = 0;
+            checking = true;
+            text = SearchText.Best(search.OwnName);
+        }
+        else if (freeSearch != null)
+        {
+            text = SearchText.Best(freeSearch);
         }
         else
         {
             current = queue.First!.Value;
             queue.RemoveFirst();
-            text = current.Name;
+            text = current == byFirstName ? SearchText.FirstName(current.Name) : SearchText.Best(current.Name);
         }
 
         startedAt = now;
         active = true;
-        if (!search.Start(text))
+        if (!search.Start(text, filterSet))
             Fail(now);
     }
 
     private void Continue(DateTime now)
     {
-        switch (search.Poll(now))
+        var state = search.Poll(now);
+        if (checking && state != SearchState.Interrupted)
+        {
+            Check(state, now);
+            return;
+        }
+
+        switch (state)
         {
             case SearchState.Done:
                 var results = search.Read();
@@ -192,10 +257,57 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
         }
     }
 
+    /// <summary>
+    /// Nobody documents which filter values the server takes as "no limit", and an update can change them.
+    /// So the first search of a session looks for the player's own last name, and the filters that find anyone are kept.
+    /// </summary>
+    private void Check(SearchState state, DateTime now)
+    {
+        if (state == SearchState.Waiting && now - startedAt <= Timeout)
+            return;
+        if (state != SearchState.Done)
+        {
+            // Turned down or unanswered: that says nothing about the filters, so the same ones are tried again.
+            search.Release();
+            active = false;
+            slowdown = Math.Min(slowdown * 2, MaxSlowdown);
+            streak = 0;
+            nextAt = now + CurrentDelay + (state == SearchState.Waiting ? Timeout : TimeSpan.Zero);
+            if (++failures >= MaxFailuresInARow)
+                Stop("The game is not answering searches right now. Try again in a few minutes.");
+            return;
+        }
+
+        failures = 0;
+        var found = search.Read().Count > 0;
+        search.Release();
+        active = false;
+        nextAt = startedAt + CurrentDelay;
+        if (found)
+        {
+            checking = false;
+            checkedFor = search.OwnName;
+        }
+        else if (++filterSet >= search.FilterSets)
+        {
+            // The game may simply leave the player out. Go on, trying every filter on the others instead.
+            checking = false;
+            checkedFor = search.OwnName;
+            unsure = true;
+            filterSet = 0;
+        }
+    }
+
     private void Accept(List<PlayerInfo> results, DateTime now)
     {
+        if (results.Count > 0)
+            unsure = false;
         if (current == null)
         {
+            // With a full name, only the last name was sent.
+            var wanted = freeSearch ?? "";
+            if (SearchText.LastName(wanted).Length > 0)
+                results = results.Where(r => r.Name.StartsWith(SearchText.FirstName(wanted), StringComparison.OrdinalIgnoreCase)).ToList();
             foreach (var info in results)
                 Apply(roster.Add(info.Name, info.HomeWorld), info, now);
             Message = results.Count switch
@@ -210,6 +322,26 @@ public sealed class LookupQueue(Roster roster, IPlayerSearch search)
         var matches = results.Where(r => current.Matches(r.Name, r.HomeWorld)).ToList();
         if (matches.Count == 0)
         {
+            if (results.Count >= SearchProgress.MaxResults && byFirstName != current && SearchText.LastName(current.Name).Length > 0)
+            {
+                // The game stops at 200 people, and this one may be past that. The first name may be rarer.
+                byFirstName = current;
+                queue.AddFirst(current);
+                return;
+            }
+
+            if (unsure && ++filterSet < search.FilterSets)
+            {
+                queue.AddFirst(current);
+                return;
+            }
+
+            if (unsure)
+            {
+                filterSet = 0;
+                Message = "The game's search could not find you either, so \"Not found\" may be wrong. It may not work inside a duty.";
+            }
+
             current.Reset(LookupStatus.NotFound, now);
             return;
         }

@@ -24,7 +24,10 @@ public sealed class Plugin : IDalamudPlugin
         ICommandManager commands,
         IFramework framework,
         IClientState clientState,
+        IPlayerState playerState,
         ICondition condition,
+        IDutyState dutyState,
+        IObjectTable objects,
         IDataManager data,
         ITextureProvider textures,
         IPluginLog log)
@@ -34,10 +37,13 @@ public sealed class Plugin : IDalamudPlugin
         this.framework = framework;
 
         var config = pluginInterface.GetPluginConfig() as PluginConfig ?? new PluginConfig();
-        var search = new GameSearch(clientState, condition, new GameNames(data));
+        var names = new GameNames(data);
+        var search = new GameSearch(clientState, playerState, condition, names, log);
         controller = new RollCallController(
             search,
             search,
+            new ContactLists(names),
+            new DutyReader(clientState, condition, dutyState, objects, names),
             lodestone.GetAsync,
             config,
             () => pluginInterface.SavePluginConfig(config),
@@ -70,5 +76,5 @@ public sealed class Plugin : IDalamudPlugin
             framework.RunOnFrameworkThread(() => controller.Queue.Stop()).Wait(TimeSpan.FromSeconds(2));
     }
 
-    private void OnUpdate(IFramework _) => controller.Queue.Tick(DateTime.UtcNow);
+    private void OnUpdate(IFramework _) => controller.Tick(DateTime.UtcNow);
 }

@@ -73,6 +73,14 @@ public sealed class CompanyFinder(Func<string, CancellationToken, Task<string>> 
         return loaded;
     }
 
+    /// <summary>Whether the Lodestone lists the character, and their company if they have one.</summary>
+    public async Task<(bool Listed, FreeCompany? Company)> FindAsync(string name, string world, CancellationToken cancel)
+    {
+        var path = $"character/?q={Uri.EscapeDataString(name)}&worldname={Uri.EscapeDataString(world)}";
+        var id = LodestoneParser.ParseCompanyIdOf(await fetch(path, cancel).ConfigureAwait(false), name, world);
+        return (id != null, string.IsNullOrEmpty(id) ? null : await GetCompanyAsync(id, cancel).ConfigureAwait(false));
+    }
+
     private async Task RunAsync(CancellationToken cancel)
     {
         var failures = 0;
@@ -101,11 +109,9 @@ public sealed class CompanyFinder(Func<string, CancellationToken, Task<string>> 
                 continue;
             try
             {
-                var path = $"character/?q={Uri.EscapeDataString(player.Name)}&worldname={Uri.EscapeDataString(player.HomeWorld)}";
-                var id = LodestoneParser.ParseCompanyIdOf(await fetch(path, cancel).ConfigureAwait(false), player.Name, player.HomeWorld);
-                var company = string.IsNullOrEmpty(id) ? null : await GetCompanyAsync(id, cancel).ConfigureAwait(false);
+                var (listed, company) = await FindAsync(player.Name, player.HomeWorld, cancel).ConfigureAwait(false);
                 failures = 0;
-                if (id == null)
+                if (!listed)
                     post(player.CompanyFailed);
                 else
                     post(() => player.SetCompany(company));

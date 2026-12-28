@@ -87,9 +87,9 @@ public sealed class Kit(IUiAssets assets)
         return clicked;
     }
 
-    public bool IconButton(string id, FontAwesomeIcon icon, string tooltip, bool enabled = true)
+    public bool IconButton(string id, FontAwesomeIcon icon, string tooltip, bool enabled = true, float side = 34)
     {
-        var size = new Vector2(Theme.S(34));
+        var size = new Vector2(Theme.S(side));
         var min = ImGui.GetCursorScreenPos();
         var clicked = ImGui.InvisibleButton(id, size) && enabled;
         var hovered = enabled && ImGui.IsItemHovered();

@@ -9,9 +9,10 @@ public static class Export
     private static readonly string[] Headers =
         ["Name", "Home world", "Free company", "FC tag", "Status", "Zone", "Current world", "Job", "FC house", "Ward", "Plot", "House size", "Checked at"];
 
-    public static string StatusText(LookupStatus status) => status switch
+    public static string StatusText(Player player) => player.Status switch
     {
-        LookupStatus.Found => "Online",
+        LookupStatus.Found => player.InDuty ? "In duty" : "Online",
+        LookupStatus.Offline => "Offline",
         LookupStatus.NotFound => "Not found",
         LookupStatus.Failed => "Search failed",
         _ => "Not looked up",
@@ -64,7 +65,7 @@ public static class Export
     private static IEnumerable<object[]> Rows(IEnumerable<Player> players) =>
         players.Select(p => new object[]
         {
-            p.Name, p.HomeWorld, p.Company?.Name ?? "", p.FcTag.Length > 0 ? p.FcTag : p.Company?.Tag ?? "", StatusText(p.Status), p.Zone, p.CurrentWorld, p.Job,
+            p.Name, p.HomeWorld, p.Company?.Name ?? "", p.FcTag.Length > 0 ? p.FcTag : p.Company?.Tag ?? "", StatusText(p), p.Zone, p.CurrentWorld, p.Job,
             p.Company?.House?.District ?? "", p.Company?.House?.Ward ?? (object)"", p.Company?.House?.Plot ?? (object)"", p.Company?.House?.Size ?? "",
             p.CheckedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "",
         }).Prepend(Headers);

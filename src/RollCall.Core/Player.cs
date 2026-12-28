@@ -8,12 +8,15 @@ public enum LookupStatus
     /// <summary>The search answered, but without this player: offline, hidden, or outside the search's reach.</summary>
     NotFound,
 
+    /// <summary>The friend list or the free company list shows them offline.</summary>
+    Offline,
+
     /// <summary>The search itself did not answer or was refused.</summary>
     Failed,
 }
 
 /// <summary>What the game says about one player right now.</summary>
-public sealed record PlayerInfo(string Name, string HomeWorld, string CurrentWorld, string Zone, string Job, string FcTag, byte JobId = 0);
+public sealed record PlayerInfo(string Name, string HomeWorld, string CurrentWorld, string Zone, string Job, string FcTag, byte JobId = 0, bool Online = true, bool InDuty = false);
 
 /// <summary>Where a free company's house stands. Wards are per world, so the world is part of the address.</summary>
 public sealed record FcHouse(string World, string District, int Ward, int Plot, string Size)
@@ -55,6 +58,7 @@ public sealed class Player(string name, string homeWorld = "")
     public byte JobId { get; private set; }
     public string FcTag { get; private set; } = "";
     public LookupStatus Status { get; private set; }
+    public bool InDuty { get; private set; }
     public DateTime? CheckedAt { get; private set; }
 
     public bool Matches(string otherName, string otherWorld) =>
@@ -70,6 +74,7 @@ public sealed class Player(string name, string homeWorld = "")
         Job = info.Job;
         JobId = info.JobId;
         FcTag = info.FcTag;
+        InDuty = info.InDuty;
         Status = LookupStatus.Found;
         CheckedAt = now;
     }
@@ -87,6 +92,7 @@ public sealed class Player(string name, string homeWorld = "")
     {
         CurrentWorld = Zone = Job = FcTag = "";
         JobId = 0;
+        InDuty = false;
         Status = status;
         CheckedAt = now;
     }

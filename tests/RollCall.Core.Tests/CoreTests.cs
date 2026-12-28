@@ -90,9 +90,9 @@ public sealed class LookupQueueTests
         search.Answers["Aria Moon"] = [Info("Aria Moonlight"), Info("Aria Moon")];
         queue.Enqueue([roster.Add("Aria Moon"), roster.Add("Cid Vale")]);
         Run(1.5);
-        Assert.Equal(["Aria Moon"], search.Started);
+        Assert.Equal([" Moon"], search.Started);
         Run(10);
-        Assert.Equal(["Aria Moon", "Cid Vale"], search.Started);
+        Assert.Equal([" Moon", " Vale"], search.Started);
         Assert.False(queue.IsRunning);
         Assert.Equal("Limsa", roster.Players[0].Zone);
         Assert.Equal([LookupStatus.Found, LookupStatus.NotFound], roster.Players.Select(p => p.Status));
@@ -119,7 +119,7 @@ public sealed class LookupQueueTests
         search.State = SearchState.Refused;
         queue.Enqueue(Enumerable.Range(0, 10).Select(i => roster.Add($"Aria Moon{(char)('a' + i)}")).ToList());
         Run(200);
-        Assert.Equal(["Aria Moona", "Aria Moona", "Aria Moonb"], search.Started);
+        Assert.Equal([" Moona", " Moona", " Moonb"], search.Started);
         Assert.False(queue.IsRunning);
         Assert.StartsWith("Stopped", queue.Message);
     }
@@ -182,17 +182,122 @@ public sealed class LookupQueueTests
     }
 
     [Fact]
+    public void Finds_the_filters_that_work_on_the_own_character_and_keeps_them()
+    {
+        search.OwnName = "My Self";
+        search.WorkingSet = 2;
+        search.Answers["My Self"] = [Info("My Self")];
+        search.Answers["Aria Moon"] = [Info("Aria Moon")];
+        queue.Enqueue([roster.Add("Aria Moon"), roster.Add("Cid Vale")]);
+        Run(30);
+        Assert.Equal([" Self", " Self", " Self", " Moon", " Vale"], search.Started);
+        Assert.Equal([LookupStatus.Found, LookupStatus.NotFound], roster.Players.Select(p => p.Status));
+        Assert.Equal(2, search.LastSet);
+        Assert.Equal(2, roster.Players.Count);
+    }
+
+    [Fact]
+    public void A_refused_check_is_repeated_with_the_same_filters()
+    {
+        search.OwnName = "My Self";
+        search.Answers["My Self"] = [Info("My Self")];
+        search.Answers["Aria Moon"] = [Info("Aria Moon")];
+        search.State = SearchState.Refused;
+        queue.Enqueue([roster.Add("Aria Moon")]);
+        Run(1);
+        search.State = SearchState.Done;
+        Run(60);
+        Assert.Equal([" Self", " Self", " Moon"], search.Started);
+        Assert.Equal(0, search.LastSet);
+        Assert.Equal(LookupStatus.Found, roster.Players[0].Status);
+    }
+
+    [Fact]
+    public void Stops_without_calling_anyone_missing_when_the_check_gets_no_answer()
+    {
+        search.OwnName = "My Self";
+        search.State = SearchState.Refused;
+        queue.Enqueue([roster.Add("Aria Moon")]);
+        Run(120);
+        Assert.Equal(3, search.Started.Count);
+        Assert.False(queue.IsRunning);
+        Assert.Equal(LookupStatus.Pending, roster.Players[0].Status);
+    }
+
+    [Fact]
+    public void Warns_when_no_filters_find_anyone_and_checks_again_next_time()
+    {
+        search.OwnName = "My Self";
+        search.WorkingSet = 99;
+        queue.Enqueue([roster.Add("Aria Moon")]);
+        Run(30);
+        Assert.Equal(8, search.Started.Count);
+        Assert.Equal(LookupStatus.NotFound, roster.Players[0].Status);
+        Assert.Contains("may be wrong", queue.Message);
+        Assert.False(queue.IsRunning);
+
+        // A later attempt starts over.
+        search.WorkingSet = 0;
+        search.Answers["My Self"] = [Info("My Self")];
+        search.Answers["Aria Moon"] = [Info("Aria Moon")];
+        queue.Enqueue(roster.Players);
+        Run(30);
+        Assert.Equal(LookupStatus.Found, roster.Players[0].Status);
+    }
+
+    [Fact]
+    public void Finds_others_even_if_the_game_leaves_the_player_out()
+    {
+        search.OwnName = "My Self";
+        search.WorkingSet = 1;
+        search.Answers["Aria Moon"] = [Info("Aria Moon")];
+        search.Answers["Cid Vale"] = [Info("Cid Vale")];
+        queue.Enqueue([roster.Add("Aria Moon"), roster.Add("Cid Vale")]);
+        Run(60);
+        Assert.All(roster.Players, p => Assert.Equal(LookupStatus.Found, p.Status));
+        Assert.Equal(7, search.Started.Count);
+        Assert.Equal("", queue.Message);
+    }
+
+    [Theory]
+    [InlineData("Mirel Fennow", " Fennow")]
+    [InlineData("Mirel", "Mirel")]
+    [InlineData("A Verylonglastnamehere", " Verylonglastnam")]
+    public void Sends_one_name_the_way_the_game_does(string name, string sent) => Assert.Equal(sent, SearchText.Best(name));
+
+    [Fact]
+    public void Turns_to_the_first_name_when_the_last_one_is_too_common()
+    {
+        search.Answers["crowd"] = Enumerable.Range(0, SearchProgress.MaxResults).Select(i => Info($"Bea{i} Moon")).ToList();
+        search.Answers["wanted"] = [Info("Aria Moon")];
+        queue.Enqueue([roster.Add("Aria Moon")]);
+        Run(10);
+        Assert.Equal([" Moon", "Aria"], search.Started);
+        Assert.Equal(LookupStatus.Found, Assert.Single(roster.Players).Status);
+    }
+
+    [Fact]
+    public void Free_search_for_a_full_name_adds_only_that_person()
+    {
+        search.Answers["all"] = [Info("Aria Moon"), Info("Cid Moon")];
+        queue.SearchFor("Aria Moon");
+        Run(3);
+        Assert.Equal([" Moon"], search.Started);
+        Assert.Equal("Aria Moon", Assert.Single(roster.Players).Name);
+    }
+
+    [Fact]
     public void Free_search_adds_every_result()
     {
-        search.Answers["Moon"] = [Info("Aria Moon"), Info("Cid Moon")];
-        queue.SearchFor("Moon");
+        search.Answers["Aria"] = [Info("Aria Moon"), Info("Aria Vale"), Info("Cid Moon")];
+        queue.SearchFor("Aria");
         Run(3);
         Assert.Equal(2, roster.Players.Count);
         Assert.Equal("2 players found.", queue.Message);
         Assert.False(queue.IsRunning);
     }
 
-    private sealed class FakeSearch : IPlayerSearch
+    internal sealed class FakeSearch : IPlayerSearch
     {
         public readonly Dictionary<string, List<PlayerInfo>> Answers = [];
         public readonly List<string> Started = [];
@@ -200,15 +305,102 @@ public sealed class LookupQueueTests
         public int Released;
         public bool IsReady { get; set; } = true;
 
-        public bool Start(string name)
+        public string OwnName { get; set; } = "";
+        public int FilterSets => 4;
+        public int WorkingSet;
+        public int LastSet;
+
+        public bool Start(string name, int filterSet)
         {
+            LastSet = filterSet;
             Started.Add(name);
             return true;
         }
 
         public SearchState Poll(DateTime now) => State;
-        public List<PlayerInfo> Read() => Answers.GetValueOrDefault(Started[^1]) ?? [];
+        public List<PlayerInfo> Read() => LastSet != WorkingSet ? [] : Answers.Values.SelectMany(a => a).Where(Matches).Take(SearchProgress.MaxResults).ToList();
         public void Release() => Released++;
+
+        /// <summary>Like the server: a space in front means the last name, anything else is a first name.</summary>
+        private bool Matches(PlayerInfo info)
+        {
+            var parts = info.Name.Split(' ');
+            var text = Started[^1];
+            return text[0] == ' ' ? parts[1].StartsWith(text[1..]) : parts[0].StartsWith(text);
+        }
+    }
+}
+
+public sealed class ContactTests
+{
+    private readonly FakeLists lists = new();
+    private readonly LookupQueueTests.FakeSearch search = new();
+    private readonly Roster roster = new();
+    private readonly LookupQueue queue;
+    private DateTime now = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    public ContactTests() => queue = new LookupQueue(roster, search, new ContactBook(lists));
+
+    private void Run(double seconds)
+    {
+        for (var t = 0.0; t < seconds; t += 0.5, now = now.AddSeconds(0.5))
+            queue.Tick(now);
+    }
+
+    [Fact]
+    public void Settles_friends_without_a_search_even_in_a_duty_or_on_another_world()
+    {
+        lists.People =
+        [
+            new("Mirel Fennow", "Omega", "Odin", "", "WHM", "", 24, InDuty: true),
+            new("Aria Moon", "Omega", "", "", "", "", Online: false),
+            new("Cid Vale", "Odin", "Odin", "Mist", "PLD", ""),
+        ];
+        queue.Enqueue([roster.Add("Mirel Fennow", "Omega"), roster.Add("Aria Moon"), roster.Add("Cid Vale", "Omega")]);
+        Run(10);
+        Assert.Equal(["In duty", "Offline", "Not found"], roster.Players.Select(Export.StatusText));
+        Assert.Equal("Odin", roster.Players[0].CurrentWorld);
+        Assert.Equal([" Vale"], search.Started);
+        Assert.False(queue.IsRunning);
+    }
+
+    [Fact]
+    public void Prefers_the_list_that_sees_someone_online_and_asks_the_game_only_now_and_then()
+    {
+        lists.People = [new("Aria Moon", "Omega", "", "", "", "", Online: false), new("Aria Moon", "Omega", "Omega", "Mist", "WHM", "MOON")];
+        var aria = roster.Add("Aria Moon", "Omega");
+        queue.Enqueue([aria]);
+        Run(2);
+        Assert.Equal(LookupStatus.Found, aria.Status);
+        queue.Enqueue([aria]);
+        Run(2);
+        Assert.Equal(1, lists.Requests);
+        Run(40);
+        queue.Enqueue([aria]);
+        Run(2);
+        Assert.Equal(2, lists.Requests);
+    }
+
+    [Fact]
+    public void Goes_on_with_the_search_when_the_lists_never_arrive()
+    {
+        lists.ContactsArrived = false;
+        search.Answers["all"] = [new("Aria Moon", "Omega", "Omega", "Mist", "WHM", "")];
+        queue.Enqueue([roster.Add("Aria Moon")]);
+        Run(4);
+        Assert.True(queue.IsReadingContacts);
+        Assert.Empty(search.Started);
+        Run(10);
+        Assert.Equal(LookupStatus.Found, roster.Players[0].Status);
+    }
+
+    private sealed class FakeLists : IContactLists
+    {
+        public List<PlayerInfo> People = [];
+        public int Requests;
+        public bool ContactsArrived { get; set; } = true;
+        public void RequestContacts() => Requests++;
+        public List<PlayerInfo> ReadContacts() => People;
     }
 }
 
@@ -222,6 +414,42 @@ public sealed class OutputTests
         roster.Add("Cid Vale", "Omega").Apply(new("Cid Vale", "Omega", "Omega", "Gridania", "PLD", ""), DateTime.UtcNow);
         roster.Add("Dan Vale", "Omega").SetCompany(new FreeCompany("1", "Vale Family", "VALE", new FcHouse("Omega", "Mist", 25, 49, "Small")));
         return roster;
+    }
+
+    [Fact]
+    public void Collects_a_duty_once_and_keeps_removed_rows_out()
+    {
+        var roster = new Roster();
+        var duty = new DutyCollector(roster);
+        var now = DateTime.UtcNow;
+        PlayerInfo Member(string name, string tag = "") => new(name, "Ragnarok", "", "The Aery", "WHM", tag, 24);
+        DutySnapshot Party(params PlayerInfo[] players) => new("The Aery", [.. players]);
+
+        Assert.Equal(2, duty.Update(Party(Member("Aria Moon"), Member("Cid Vale")), true, now).Count);
+        Assert.All(roster.Players, p => Assert.Equal(LookupStatus.Found, p.Status));
+
+        roster.Remove(roster.Players[1]);
+        var late = duty.Update(Party(Member("Aria Moon", "TAG"), Member("Cid Vale"), Member("Late Comer")), true, now);
+        Assert.Equal("Late Comer", Assert.Single(late).Name);
+        Assert.Equal(["Aria Moon", "Late Comer"], roster.Players.Select(p => p.Name));
+        Assert.Equal("TAG", roster.Players[0].FcTag);
+
+        duty.AddAll(now);
+        Assert.Equal(3, roster.Players.Count);
+    }
+
+    [Fact]
+    public void Leaves_the_roster_alone_when_collecting_is_off_or_outside_a_duty()
+    {
+        var roster = new Roster();
+        var duty = new DutyCollector(roster);
+        var now = DateTime.UtcNow;
+        duty.Update(new DutySnapshot("The Aery", [new("Aria Moon", "Ragnarok", "", "", "", "")]), false, now);
+        Assert.Empty(roster.Players);
+        Assert.NotNull(duty.Current);
+        duty.Update(null, true, now);
+        Assert.Null(duty.Current);
+        Assert.Empty(duty.AddAll(now));
     }
 
     [Fact]
