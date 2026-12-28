@@ -3,7 +3,7 @@
     "Author": "RollCall",
     "Name": "RollCall",
     "Punchline": "Look up a whole list of players at once.",
-    "Description": "Give it a free company, a linkshell or a list of names. It looks up each player, groups them by free company or by where they are now, and exports a spreadsheet.",
+    "Description": "Give it a free company, your friends, a linkshell, the people in your duty or a list of names. It shows who is online and where, groups them by free company, house or zone, and exports a spreadsheet.",
     "ApplicableVersion": "any",
     "Tags": [
       "player search",
@@ -18,12 +18,12 @@
     "AcceptsFeedback": false,
     "RepoUrl": "https://github.com/FortyFive00/RollCall",
     "InternalName": "RollCall",
-    "AssemblyVersion": "0.1.0.0",
+    "AssemblyVersion": "0.1.1.0",
     "DalamudApiLevel": 15,
     "DownloadLinkInstall": "https://github.com/FortyFive00/RollCall/releases/latest/download/latest.zip",
     "DownloadLinkUpdate": "https://github.com/FortyFive00/RollCall/releases/latest/download/latest.zip",
     "DownloadLinkTesting": "https://github.com/FortyFive00/RollCall/releases/latest/download/latest.zip",
     "IsTestingExclusive": false,
-    "LastUpdate": 1798458462
+    "LastUpdate": 1798464216
   }
 ]
