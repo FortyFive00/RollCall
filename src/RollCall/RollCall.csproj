@@ -1,0 +1,12 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Description>Look up a whole list of players and turn it into a spreadsheet.</Description>
+    <PackageProjectUrl>https://github.com/FortyFive00/RollCall</PackageProjectUrl>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>RollCall</RootNamespace>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\RollCall.Core\RollCall.Core.csproj" />
+  </ItemGroup>
+</Project>
